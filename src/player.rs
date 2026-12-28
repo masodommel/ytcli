@@ -489,7 +489,7 @@ fn audio_decoder(stream: &Stream, at: f64, shared: Arc<Shared>, prod: Arc<Mutex<
             }
             let whole = n / 4 * 4;
             samples.clear();
-            samples.extend(bytes[..whole].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])));
+            samples.extend(bytes[..whole].as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)));
             bytes.copy_within(whole..n, 0);
             carry = n - whole;
             let mut rest = &samples[..];
@@ -574,7 +574,7 @@ impl Layer {
         let (w, h) = (self.all.size.0 as usize, self.all.size.1 as usize);
         let words = self.buffer().more().get(..w * h * 4).filter(|_| self.letters().samples)?;
         let mut out = Vec::with_capacity(i420_len(w as u32, h as u32));
-        out.extend(words.chunks_exact(4).map(|p| p[0]));
+        out.extend(words.as_chunks::<4>().0.iter().map(|p| p[0]));
         for k in [1, 2] {
             for row in words.chunks_exact(w * 4).step_by(2) {
                 out.extend(row.chunks(8).map(|p| p[k]));
