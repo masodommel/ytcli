@@ -852,7 +852,9 @@ fn video_decoder(stream: &Stream, at: f64, size: (u32, u32), letters: Option<&Ar
     let hw = hw_decoder(stream);
     let mut cmd = Command::new("ffmpeg");
     match hw {
-        Some(Hw::Vaapi(node)) => cmd.args(["-hwaccel", "vaapi", "-hwaccel_device", node, "-hwaccel_output_format", "vaapi"]),
+        // one thread: the GPU decodes, but ffmpeg would still start one a core,
+        // and each keeps memory
+        Some(Hw::Vaapi(node)) => cmd.args(["-threads", "1", "-hwaccel", "vaapi", "-hwaccel_device", node, "-hwaccel_output_format", "vaapi"]),
         Some(Hw::Nvdec(decoder)) => cmd.args(["-c:v", decoder]),
         // each decoder thread keeps frames (~5 MB at 720p); one decodes 720p60
         // many times over, two 1080p60
