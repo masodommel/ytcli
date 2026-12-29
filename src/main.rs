@@ -40,6 +40,8 @@ const PREFETCH_AT_ONCE: usize = 3;
 const PREFETCH_PICTURES: usize = 12;
 /// How long the channel selection rests before its videos load.
 const CHANNEL_REST: Duration = Duration::from_millis(300);
+/// How long loading has been quiet before the freed memory is given back.
+const TRIM_AFTER: Duration = Duration::from_secs(1);
 
 const DIM: &str = "\x1b[38;2;140;140;150m";
 const ACCENT: &str = "\x1b[38;2;255;80;80m";
@@ -2165,6 +2167,16 @@ fn use_bundled_tools() {
     }
 }
 
+/// Gives freed memory back to the system. glibc does so by itself only at the
+/// top of the heap, and parsing feeds and decoding pictures leave holes.
+fn trim_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim only releases free heap pages, and is thread-safe.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 fn main() {
     use_bundled_tools();
     // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
@@ -2369,6 +2381,8 @@ fn run(config: Config, may_login: bool, start: String) -> io::Result<()> {
     let mut last_size = size;
     let mut last_second = u64::MAX;
     let mut last_view = app.view;
+    // once after loading, not on a timer: each arrival puts it off
+    let mut trim_at: Option<Instant> = None;
     while !app.quit && !STOP.load(std::sync::atomic::Ordering::Relaxed) {
         // a terminal that is gone (closed, hung up) ends the loop like `q`:
         // the settings are still saved and the login file removed
@@ -2387,6 +2401,11 @@ fn run(config: Config, may_login: bool, start: String) -> io::Result<()> {
         }
         while let Ok(msg) = app.rx.try_recv() {
             app.handle(msg);
+            trim_at = Some(Instant::now() + TRIM_AFTER);
+        }
+        if trim_at.is_some_and(|t| Instant::now() >= t) {
+            trim_at = None;
+            trim_heap();
         }
         app.pump_prefetch();
         // the channel selection rested: its videos
@@ -2475,6 +2494,9 @@ fn run(config: Config, may_login: bool, start: String) -> io::Result<()> {
         }
         let mut out = Vec::with_capacity(64 * 1024);
         let arrived = app.thumbs.poll();
+        if !arrived.is_empty() {
+            trim_at = Some(Instant::now() + TRIM_AFTER);
+        }
         if app.view == View::List && arrived.iter().any(|id| app.visible.contains(id)) {
             app.dirty = true;
         }
